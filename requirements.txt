@@ -1,0 +1,12 @@
+streamlit
+requests
+fastapi
+uvicorn[standard]
+boto3
+pydantic
+pydantic-settings
+python-multipart
+numpy
+faiss-cpu
+pypdf
+pymupdf
