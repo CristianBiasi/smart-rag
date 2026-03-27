@@ -22,7 +22,11 @@ def ask_question(payload: ChatRequest) -> ChatResponse:
             f"Pergunta: {question}\n\n"
             "Resposta:"
         )
-        answer = bedrock_client.generate_answer(prompt, temperature=payload.temperature)
+        answer = bedrock_client.generate_answer(
+            prompt,
+            temperature=payload.temperature,
+            max_tokens=payload.max_tokens,
+        )
         return ChatResponse(answer=answer, sources=[])
 
     if vector_store.total_chunks() == 0:
@@ -35,5 +39,6 @@ def ask_question(payload: ChatRequest) -> ChatResponse:
         question=question,
         top_k=payload.top_k,
         temperature=payload.temperature,
+        max_tokens=payload.max_tokens,
     )
     return ChatResponse(answer=answer, sources=sources)

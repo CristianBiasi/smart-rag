@@ -18,11 +18,14 @@ class BedrockClient:
         # but boto3 bedrock-runtime authentication is based on AWS credentials.
         self._runtime = boto3.client("bedrock-runtime", **client_args)
 
-    def embed_text(self, text: str) -> list[float]:
+    def embed_text(self, text: str, model_id: str | None = None) -> list[float]:
         body = {"inputText": text}
+        selected_model_id = (model_id or settings.bedrock_embeddings_model_id).strip()
+        if not selected_model_id:
+            selected_model_id = settings.bedrock_embeddings_model_id
 
         response = self._runtime.invoke_model(
-            modelId=settings.bedrock_embeddings_model_id,
+            modelId=selected_model_id,
             body=json.dumps(body),
             contentType="application/json",
             accept="application/json",
@@ -33,11 +36,12 @@ class BedrockClient:
             raise RuntimeError("Falha ao gerar embedding com Bedrock")
         return embedding
 
-    def generate_answer(self, prompt: str, temperature: float = 0.2) -> str:
+    def generate_answer(self, prompt: str, temperature: float = 0.2, max_tokens: int = 900) -> str:
         safe_temperature = max(0.0, min(1.0, float(temperature)))
+        safe_max_tokens = max(100, min(4096, int(max_tokens)))
         body = {
             "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 900,
+            "max_tokens": safe_max_tokens,
             "temperature": safe_temperature,
             "messages": [
                 {

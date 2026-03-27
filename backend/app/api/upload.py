@@ -2,7 +2,7 @@ from pathlib import Path
 import hashlib
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.core.config import settings
 from app.schemas import ClearCacheResponse, IndexedPdf, UploadResponse
@@ -13,16 +13,29 @@ router = APIRouter()
 
 
 @router.post("/upload", response_model=UploadResponse)
-async def upload_pdf(file: UploadFile = File(...)) -> UploadResponse:
+async def upload_pdf(
+    file: UploadFile = File(...),
+    chunk_size: int | None = Form(default=None),
+    chunk_overlap: int | None = Form(default=None),
+    embedding_model: str | None = Form(default=None),
+) -> UploadResponse:
     if file.content_type not in {"application/pdf", "application/octet-stream"}:
         raise HTTPException(status_code=400, detail="Arquivo invalido. Envie um PDF.")
+
+    effective_chunk_size = _resolve_chunk_size(chunk_size)
+    effective_chunk_overlap = _resolve_chunk_overlap(chunk_overlap, effective_chunk_size)
+    effective_embedding_model = _resolve_embedding_model(embedding_model)
 
     payload = await file.read()
     if not payload:
         raise HTTPException(status_code=400, detail="Arquivo vazio.")
 
     file_hash = hashlib.sha256(payload).hexdigest()
-    current_signature = _pipeline_signature()
+    current_signature = _pipeline_signature(
+        embedding_model_id=effective_embedding_model,
+        chunk_size=effective_chunk_size,
+        chunk_overlap=effective_chunk_overlap,
+    )
     cached = cache_registry.get(file_hash)
     if cached and cached.get("pipeline_signature") == current_signature:
         return UploadResponse(
@@ -59,8 +72,8 @@ async def upload_pdf(file: UploadFile = File(...)) -> UploadResponse:
 
     chunks = build_chunks_from_page_texts(
         page_texts=page_texts,
-        max_chunk_chars=settings.max_chunk_chars,
-        overlap_chars=settings.chunk_overlap_chars,
+        max_chunk_chars=effective_chunk_size,
+        overlap_chars=effective_chunk_overlap,
     )
 
     if not chunks:
@@ -73,7 +86,7 @@ async def upload_pdf(file: UploadFile = File(...)) -> UploadResponse:
     metadata: list[dict[str, object]] = []
 
     for chunk in chunks:
-        embedding = bedrock_client.embed_text(chunk.text)
+        embedding = bedrock_client.embed_text(chunk.text, model_id=effective_embedding_model)
         vectors.append(embedding)
         metadata.append(
             {
@@ -132,16 +145,39 @@ def clear_cache() -> ClearCacheResponse:
     )
 
 
-def _pipeline_signature() -> str:
+def _pipeline_signature(embedding_model_id: str, chunk_size: int, chunk_overlap: int) -> str:
     return "|".join(
         [
             settings.model_id_maverick,
-            settings.bedrock_embeddings_model_id,
-            str(settings.max_chunk_chars),
-            str(settings.chunk_overlap_chars),
+            embedding_model_id,
+            str(chunk_size),
+            str(chunk_overlap),
             str(settings.ocr_page_dpi),
         ]
     )
+
+
+def _resolve_chunk_size(chunk_size: int | None) -> int:
+    effective_chunk_size = settings.max_chunk_chars if chunk_size is None else int(chunk_size)
+    if effective_chunk_size < 200 or effective_chunk_size > 4000:
+        raise HTTPException(status_code=422, detail="chunk_size deve estar entre 200 e 4000.")
+    return effective_chunk_size
+
+
+def _resolve_chunk_overlap(chunk_overlap: int | None, chunk_size: int) -> int:
+    effective_chunk_overlap = settings.chunk_overlap_chars if chunk_overlap is None else int(chunk_overlap)
+    if effective_chunk_overlap < 0 or effective_chunk_overlap > 1000:
+        raise HTTPException(status_code=422, detail="chunk_overlap deve estar entre 0 e 1000.")
+    if effective_chunk_overlap >= chunk_size:
+        raise HTTPException(status_code=422, detail="chunk_overlap deve ser menor que chunk_size.")
+    return effective_chunk_overlap
+
+
+def _resolve_embedding_model(embedding_model: str | None) -> str:
+    selected_model = (embedding_model or settings.bedrock_embeddings_model_id).strip()
+    if not selected_model:
+        raise HTTPException(status_code=422, detail="embedding_model nao pode ser vazio.")
+    return selected_model
 
 
 def _utc_now_iso() -> str:

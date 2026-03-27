@@ -9,7 +9,13 @@ class RagPipeline:
         self._bedrock = bedrock
         self._vector_store = vector_store
 
-    def answer_question(self, question: str, top_k: int, temperature: float = 0.2) -> tuple[str, list[SourceChunk]]:
+    def answer_question(
+        self,
+        question: str,
+        top_k: int,
+        temperature: float = 0.2,
+        max_tokens: int = 900,
+    ) -> tuple[str, list[SourceChunk]]:
         query_embedding = self._bedrock.embed_text(question)
         retrieved = self._vector_store.search(query_embedding, min(top_k, settings.max_context_chunks))
 
@@ -42,7 +48,11 @@ class RagPipeline:
 
         context = "\n\n".join(context_parts)
         prompt = self._build_prompt(question, context)
-        answer = self._bedrock.generate_answer(prompt, temperature=temperature)
+        answer = self._bedrock.generate_answer(
+            prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
         return answer, sources
 
     @staticmethod
